@@ -1,21 +1,33 @@
 import https from "node:https";
 
-const BROWSER_HEADERS = {
-  "User-Agent":
-    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
-  Referer: "https://www.eporner.com/",
-};
+const USER_AGENT =
+  "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36";
 
-function isAllowedEpornerUrl(rawUrl) {
+function getAllowedHost(rawUrl) {
   try {
     const u = new URL(rawUrl);
-    return (
-      u.protocol === "https:" &&
-      (u.hostname === "eporner.com" || u.hostname.endsWith(".eporner.com"))
-    );
+    if (u.protocol !== "https:") return null;
+    const h = u.hostname.toLowerCase();
+    if (
+      h === "eporner.com" ||
+      h.endsWith(".eporner.com") ||
+      h === "redgifs.com" ||
+      h.endsWith(".redgifs.com")
+    ) {
+      return h;
+    }
+    return null;
   } catch {
-    return false;
+    return null;
   }
+}
+
+function browserHeadersForHost(host) {
+  const referer =
+    host && (host === "redgifs.com" || host.endsWith(".redgifs.com"))
+      ? "https://www.redgifs.com/"
+      : "https://www.eporner.com/";
+  return { "User-Agent": USER_AGENT, Referer: referer };
 }
 
 function requestIpv4Stream(targetUrl, method, headers, redirectsLeft = 3) {
@@ -61,12 +73,12 @@ export default async function handler(req, res) {
   const urlObj = new URL(req.url, `https://${req.headers.host}`);
   const { pathname, search, searchParams } = urlObj;
 
-  // ========== 1. API Proxy ==========
+  // ========== 1. Eporner API Proxy ==========
   if (pathname.startsWith("/api/")) {
     try {
       const target = `https://www.eporner.com${pathname}${search}`;
       const response = await fetch(target, {
-        headers: { ...BROWSER_HEADERS, Accept: "application/json" },
+        headers: { ...browserHeadersForHost("www.eporner.com"), Accept: "application/json" },
       });
       const data = await response.text();
       res.setHeader(
@@ -81,7 +93,33 @@ export default async function handler(req, res) {
     }
   }
 
-  // ========== 2. Stream Proxy (IPv4) ==========
+  // ========== 2. RedGifs API Proxy ==========
+  if (pathname.startsWith("/redgifs/")) {
+    try {
+      const upstreamPath = pathname.slice("/redgifs".length);
+      const target = `https://api.redgifs.com${upstreamPath}${search}`;
+      const headers = {
+        ...browserHeadersForHost("api.redgifs.com"),
+        Accept: "application/json",
+      };
+      if (req.headers.authorization) {
+        headers["Authorization"] = req.headers.authorization;
+      }
+      const response = await fetch(target, { headers });
+      const data = await response.text();
+      res.setHeader(
+        "Content-Type",
+        response.headers.get("content-type") || "application/json"
+      );
+      return res.status(response.status).send(data);
+    } catch (err) {
+      return res
+        .status(502)
+        .json({ error: "Failed to reach RedGifs", message: err.message });
+    }
+  }
+
+  // ========== 3. Stream Proxy (Eporner + RedGifs, IPv4) ==========
   if (pathname === "/stream" || pathname.startsWith("/stream/")) {
     try {
       const rawTarget =
@@ -90,11 +128,12 @@ export default async function handler(req, res) {
           ? decodeURIComponent(pathname.slice(8))
           : "");
 
-      if (!isAllowedEpornerUrl(rawTarget)) {
+      const allowedHost = getAllowedHost(rawTarget);
+      if (!allowedHost) {
         return res.status(403).send("Forbidden");
       }
 
-      const headers = { ...BROWSER_HEADERS };
+      const headers = browserHeadersForHost(allowedHost);
       if (req.headers.range) {
         headers["Range"] = req.headers.range;
       }
@@ -141,6 +180,6 @@ export default async function handler(req, res) {
   return res
     .status(200)
     .send(
-      "Eporner Proxy is working!\n\nTry:\n/api/v2/video/search/?query=yoga&per_page=5\n/stream?url=ENCODED_URL"
+      "Media Proxy is working!\n\nTry:\n/api/v2/video/search/?query=yoga&per_page=5\n/redgifs/v2/auth/temporary\n/stream?url=ENCODED_URL"
     );
 }
