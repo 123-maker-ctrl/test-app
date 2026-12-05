@@ -1,4 +1,4 @@
-import { Readable } from "node:stream";
+import https from "node:https";
 
 const BROWSER_HEADERS = {
   "User-Agent":
@@ -18,9 +18,40 @@ function isAllowedEpornerUrl(rawUrl) {
   }
 }
 
+function requestIpv4Stream(targetUrl, method, headers, redirectsLeft = 3) {
+  return new Promise((resolve, reject) => {
+    const req = https.request(
+      targetUrl,
+      { method, headers, family: 4, timeout: 8000 },
+      (upstreamRes) => {
+        const status = upstreamRes.statusCode || 502;
+        if (
+          [301, 302, 303, 307, 308].includes(status) &&
+          upstreamRes.headers.location &&
+          redirectsLeft > 0
+        ) {
+          upstreamRes.resume();
+          const nextUrl = new URL(
+            upstreamRes.headers.location,
+            targetUrl
+          ).toString();
+          resolve(
+            requestIpv4Stream(nextUrl, method, headers, redirectsLeft - 1)
+          );
+          return;
+        }
+        resolve({ upstreamReq: req, upstreamRes });
+      }
+    );
+    req.on("timeout", () => req.destroy(new Error("Upstream timeout (8s)")));
+    req.on("error", reject);
+    req.end();
+  });
+}
+
 export default async function handler(req, res) {
   res.setHeader("Access-Control-Allow-Origin", "*");
-  res.setHeader("Access-Control-Allow-Methods", "GET, OPTIONS");
+  res.setHeader("Access-Control-Allow-Methods", "GET, HEAD, OPTIONS");
   res.setHeader("Access-Control-Allow-Headers", "*");
 
   if (req.method === "OPTIONS") {
@@ -50,38 +81,7 @@ export default async function handler(req, res) {
     }
   }
 
-  // ========== 2. Resolve Embed -> Direct Media URLs ==========
-  if (pathname === "/resolve") {
-    const id = (searchParams.get("id") || "").trim();
-    if (!id) return res.status(400).json({ error: "Missing id" });
-
-    try {
-      const embedUrl = `https://www.eporner.com/embed/${encodeURIComponent(id)}/`;
-      const response = await fetch(embedUrl, {
-        headers: { ...BROWSER_HEADERS, Accept: "text/html" },
-      });
-      const html = await response.text();
-
-      const matches =
-        html.match(
-          /https?:\/\/[^"'\\\s<>]+\.(?:mp4|m3u8)(?:\?[^"'\\\s<>]*)?/gi
-        ) || [];
-      const uniqueUrls = [...new Set(matches)];
-
-      return res.status(200).json({
-        id,
-        upstreamStatus: response.status,
-        sources: uniqueUrls,
-        htmlLength: html.length,
-      });
-    } catch (err) {
-      return res
-        .status(502)
-        .json({ error: "Resolve failed", message: err.message });
-    }
-  }
-
-  // ========== 3. Stream Proxy (/stream?url=... or /stream/ENCODED_URL) ==========
+  // ========== 2. Stream Proxy (IPv4) ==========
   if (pathname === "/stream" || pathname.startsWith("/stream/")) {
     try {
       const rawTarget =
@@ -99,44 +99,48 @@ export default async function handler(req, res) {
         headers["Range"] = req.headers.range;
       }
 
-      const response = await fetch(rawTarget, { headers });
+      const method = req.method === "HEAD" ? "HEAD" : "GET";
+      const { upstreamReq, upstreamRes } = await requestIpv4Stream(
+        rawTarget,
+        method,
+        headers
+      );
 
-      res.status(response.status);
+      res.status(upstreamRes.statusCode || 200);
       res.setHeader(
         "Content-Type",
-        response.headers.get("content-type") || "video/mp4"
+        upstreamRes.headers["content-type"] || "video/mp4"
       );
-      if (response.headers.get("content-length")) {
-        res.setHeader("Content-Length", response.headers.get("content-length"));
+      if (upstreamRes.headers["content-length"]) {
+        res.setHeader("Content-Length", upstreamRes.headers["content-length"]);
       }
-      if (response.headers.get("content-range")) {
-        res.setHeader("Content-Range", response.headers.get("content-range"));
+      if (upstreamRes.headers["content-range"]) {
+        res.setHeader("Content-Range", upstreamRes.headers["content-range"]);
       }
       res.setHeader(
         "Accept-Ranges",
-        response.headers.get("accept-ranges") || "bytes"
+        upstreamRes.headers["accept-ranges"] || "bytes"
       );
 
-      if (!response.body) {
-        return res.end();
-      }
-
-      const nodeStream = Readable.fromWeb(response.body);
-      req.on("close", () => nodeStream.destroy());
-      nodeStream.on("error", () => {
+      req.on("close", () => {
+        upstreamRes.destroy();
+        upstreamReq.destroy();
+      });
+      upstreamRes.on("error", () => {
         if (!res.headersSent) res.status(502);
         res.end();
       });
-      nodeStream.pipe(res);
+      upstreamRes.pipe(res);
       return;
     } catch (err) {
-      return res.status(502).send(`Stream error: ${err.message}`);
+      const detail = err?.code ? `${err.code}: ${err.message}` : err.message;
+      return res.status(502).send(`Stream error: ${detail}`);
     }
   }
 
   return res
     .status(200)
     .send(
-      "Eporner Proxy is working!\n\nTry:\n/api/v2/video/search/?query=yoga&per_page=5\n/resolve?id=VIDEO_ID\n/stream?url=ENCODED_URL"
+      "Eporner Proxy is working!\n\nTry:\n/api/v2/video/search/?query=yoga&per_page=5\n/stream?url=ENCODED_URL"
     );
 }
