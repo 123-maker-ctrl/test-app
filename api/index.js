@@ -1,22 +1,25 @@
 import https from "node:https";
 
-const USER_AGENT =
+const BROWSER_UA =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36";
+const APP_UA = "SpicyPersonalFlutterApp/1.0 (personal_app)";
+
+const ALLOWED_DOMAINS = [
+  "eporner.com",
+  "redgifs.com",
+  "e621.net",
+  "donmai.us",
+  "yande.re",
+  "waifu.pics",
+];
 
 function getAllowedHost(rawUrl) {
   try {
     const u = new URL(rawUrl);
     if (u.protocol !== "https:") return null;
     const h = u.hostname.toLowerCase();
-    if (
-      h === "eporner.com" ||
-      h.endsWith(".eporner.com") ||
-      h === "redgifs.com" ||
-      h.endsWith(".redgifs.com") ||
-      h === "realbooru.com" ||
-      h.endsWith(".realbooru.com")
-    ) {
-      return h;
+    for (const d of ALLOWED_DOMAINS) {
+      if (h === d || h.endsWith(`.${d}`)) return h;
     }
     return null;
   } catch {
@@ -24,14 +27,63 @@ function getAllowedHost(rawUrl) {
   }
 }
 
-function browserHeadersForHost(host) {
-  let referer = "https://www.eporner.com/";
-  if (host && (host === "redgifs.com" || host.endsWith(".redgifs.com"))) {
-    referer = "https://www.redgifs.com/";
-  } else if (host && (host === "realbooru.com" || host.endsWith(".realbooru.com"))) {
-    referer = "https://realbooru.com/";
+function headersForHost(host) {
+  if (!host) return { "User-Agent": BROWSER_UA };
+  if (host === "e621.net" || host.endsWith(".e621.net")) {
+    return { "User-Agent": APP_UA, Referer: "https://e621.net/" };
   }
-  return { "User-Agent": USER_AGENT, Referer: referer };
+  if (host === "donmai.us" || host.endsWith(".donmai.us")) {
+    return { "User-Agent": APP_UA, Referer: "https://danbooru.donmai.us/" };
+  }
+  if (host === "yande.re" || host.endsWith(".yande.re")) {
+    return { "User-Agent": APP_UA, Referer: "https://yande.re/" };
+  }
+  if (host === "waifu.pics" || host.endsWith(".waifu.pics")) {
+    return { "User-Agent": APP_UA };
+  }
+  if (host === "redgifs.com" || host.endsWith(".redgifs.com")) {
+    return { "User-Agent": BROWSER_UA, Referer: "https://www.redgifs.com/" };
+  }
+  return { "User-Agent": BROWSER_UA, Referer: "https://www.eporner.com/" };
+}
+
+async function readRequestBody(req) {
+  if (req.body !== undefined) {
+    return typeof req.body === "string" ? req.body : JSON.stringify(req.body);
+  }
+  const chunks = [];
+  for await (const chunk of req) chunks.push(chunk);
+  return Buffer.concat(chunks).toString("utf8");
+}
+
+async function forwardApi(req, res, targetUrl, host, label) {
+  try {
+    const headers = {
+      ...headersForHost(host),
+      Accept: "application/json",
+    };
+    if (req.headers.authorization) {
+      headers["Authorization"] = req.headers.authorization;
+    }
+    const init = { method: req.method, headers };
+    if (req.method !== "GET" && req.method !== "HEAD") {
+      headers["Content-Type"] = req.headers["content-type"] || "application/json";
+      const body = await readRequestBody(req);
+      if (body) init.body = body;
+    }
+
+    const response = await fetch(targetUrl, init);
+    const data = await response.text();
+    res.setHeader(
+      "Content-Type",
+      response.headers.get("content-type") || "application/json"
+    );
+    return res.status(response.status).send(data);
+  } catch (err) {
+    return res
+      .status(502)
+      .json({ error: `Failed to reach ${label}`, message: err.message });
+  }
 }
 
 function requestIpv4Stream(targetUrl, method, headers, redirectsLeft = 3) {
@@ -65,9 +117,17 @@ function requestIpv4Stream(targetUrl, method, headers, redirectsLeft = 3) {
   });
 }
 
+const API_ROUTES = [
+  { prefix: "/redgifs/", origin: "https://api.redgifs.com", host: "api.redgifs.com", label: "RedGifs" },
+  { prefix: "/e621/", origin: "https://e621.net", host: "e621.net", label: "e621" },
+  { prefix: "/danbooru/", origin: "https://danbooru.donmai.us", host: "danbooru.donmai.us", label: "Danbooru" },
+  { prefix: "/yandere/", origin: "https://yande.re", host: "yande.re", label: "Yande.re" },
+  { prefix: "/waifupics/", origin: "https://api.waifu.pics", host: "api.waifu.pics", label: "Waifu.pics" },
+];
+
 export default async function handler(req, res) {
   res.setHeader("Access-Control-Allow-Origin", "*");
-  res.setHeader("Access-Control-Allow-Methods", "GET, HEAD, OPTIONS");
+  res.setHeader("Access-Control-Allow-Methods", "GET, POST, HEAD, OPTIONS");
   res.setHeader("Access-Control-Allow-Headers", "*");
 
   if (req.method === "OPTIONS") {
@@ -79,72 +139,30 @@ export default async function handler(req, res) {
 
   // ========== 1. Eporner API Proxy ==========
   if (pathname.startsWith("/api/")) {
-    try {
-      const target = `https://www.eporner.com${pathname}${search}`;
-      const response = await fetch(target, {
-        headers: { ...browserHeadersForHost("www.eporner.com"), Accept: "application/json" },
-      });
-      const data = await response.text();
-      res.setHeader(
-        "Content-Type",
-        response.headers.get("content-type") || "application/json"
+    return forwardApi(
+      req,
+      res,
+      `https://www.eporner.com${pathname}${search}`,
+      "www.eporner.com",
+      "Eporner"
+    );
+  }
+
+  // ========== 2. Additional API Proxies ==========
+  for (const route of API_ROUTES) {
+    if (pathname.startsWith(route.prefix)) {
+      const upstreamPath = pathname.slice(route.prefix.length - 1);
+      return forwardApi(
+        req,
+        res,
+        `${route.origin}${upstreamPath}${search}`,
+        route.host,
+        route.label
       );
-      return res.status(response.status).send(data);
-    } catch (err) {
-      return res
-        .status(502)
-        .json({ error: "Failed to reach Eporner", message: err.message });
     }
   }
 
-  // ========== 2. RedGifs API Proxy ==========
-  if (pathname.startsWith("/redgifs/")) {
-    try {
-      const upstreamPath = pathname.slice("/redgifs".length);
-      const target = `https://api.redgifs.com${upstreamPath}${search}`;
-      const headers = {
-        ...browserHeadersForHost("api.redgifs.com"),
-        Accept: "application/json",
-      };
-      if (req.headers.authorization) {
-        headers["Authorization"] = req.headers.authorization;
-      }
-      const response = await fetch(target, { headers });
-      const data = await response.text();
-      res.setHeader(
-        "Content-Type",
-        response.headers.get("content-type") || "application/json"
-      );
-      return res.status(response.status).send(data);
-    } catch (err) {
-      return res
-        .status(502)
-        .json({ error: "Failed to reach RedGifs", message: err.message });
-    }
-  }
-
-  // ========== 3. Realbooru API Proxy ==========
-  if (pathname.startsWith("/realbooru/")) {
-    try {
-      const upstreamPath = pathname.slice("/realbooru".length);
-      const target = `https://realbooru.com${upstreamPath}${search}`;
-      const response = await fetch(target, {
-        headers: { ...browserHeadersForHost("realbooru.com"), Accept: "application/json" },
-      });
-      const data = await response.text();
-      res.setHeader(
-        "Content-Type",
-        response.headers.get("content-type") || "application/json"
-      );
-      return res.status(response.status).send(data);
-    } catch (err) {
-      return res
-        .status(502)
-        .json({ error: "Failed to reach Realbooru", message: err.message });
-    }
-  }
-
-  // ========== 4. Stream Proxy (Eporner + RedGifs + Realbooru, IPv4) ==========
+  // ========== 3. Media Stream Proxy (IPv4) ==========
   if (pathname === "/stream" || pathname.startsWith("/stream/")) {
     try {
       const rawTarget =
@@ -158,7 +176,7 @@ export default async function handler(req, res) {
         return res.status(403).send("Forbidden");
       }
 
-      const headers = browserHeadersForHost(allowedHost);
+      const headers = headersForHost(allowedHost);
       if (req.headers.range) {
         headers["Range"] = req.headers.range;
       }
@@ -205,6 +223,6 @@ export default async function handler(req, res) {
   return res
     .status(200)
     .send(
-      "Media Proxy is working!\n\nTry:\n/api/v2/video/search/?query=yoga&per_page=5\n/redgifs/v2/auth/temporary\n/realbooru/index.php?page=dapi&s=post&q=index&json=1&limit=5\n/stream?url=ENCODED_URL"
+      "Media Proxy is working!\nRoutes: /api/, /redgifs/, /e621/, /danbooru/, /yandere/, /waifupics/, /stream?url=..."
     );
 }
