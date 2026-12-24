@@ -12,6 +12,18 @@ const ALLOWED_DOMAINS = [
   "donmai.us",
   "yande.re",
   "waifu.pics",
+  "realbooru.com",
+  "xbooru.com",
+  "gelbooru.com",
+  "coomer.st",
+  "kemono.cr",
+  "pornhub.com",
+  "phncdn.com",
+  "redtube.com",
+  "rdtcdn.com",
+  "chaturbate.com",
+  "highwebmedia.com",
+  "mmcdn.com",
 ];
 
 function getAllowedHost(rawUrl) {
@@ -32,6 +44,30 @@ function headersForHost(host) {
   if (!host) return { "User-Agent": BROWSER_UA };
   if (host === "rule34.xxx" || host.endsWith(".rule34.xxx")) {
     return { "User-Agent": APP_UA, Referer: "https://rule34.xxx/" };
+  }
+  if (host === "realbooru.com" || host.endsWith(".realbooru.com")) {
+    return { "User-Agent": BROWSER_UA, Referer: "https://realbooru.com/" };
+  }
+  if (host === "xbooru.com" || host.endsWith(".xbooru.com")) {
+    return { "User-Agent": BROWSER_UA, Referer: "https://xbooru.com/" };
+  }
+  if (host === "gelbooru.com" || host.endsWith(".gelbooru.com")) {
+    return { "User-Agent": BROWSER_UA, Referer: "https://gelbooru.com/" };
+  }
+  if (host === "coomer.st" || host.endsWith(".coomer.st")) {
+    return { "User-Agent": BROWSER_UA, Referer: "https://coomer.st/" };
+  }
+  if (host === "kemono.cr" || host.endsWith(".kemono.cr")) {
+    return { "User-Agent": BROWSER_UA, Referer: "https://kemono.cr/" };
+  }
+  if (host === "pornhub.com" || host.endsWith(".pornhub.com") || host.endsWith(".phncdn.com")) {
+    return { "User-Agent": BROWSER_UA, Referer: "https://www.pornhub.com/" };
+  }
+  if (host === "redtube.com" || host.endsWith(".redtube.com") || host.endsWith(".rdtcdn.com")) {
+    return { "User-Agent": BROWSER_UA, Referer: "https://www.redtube.com/" };
+  }
+  if (host === "chaturbate.com" || host.endsWith(".chaturbate.com") || host.endsWith(".highwebmedia.com") || host.endsWith(".mmcdn.com")) {
+    return { "User-Agent": BROWSER_UA, Referer: "https://chaturbate.com/" };
   }
   if (host === "e621.net" || host.endsWith(".e621.net")) {
     return { "User-Agent": APP_UA, Referer: "https://e621.net/" };
@@ -62,9 +98,14 @@ async function readRequestBody(req) {
 
 async function forwardApi(req, res, targetUrl, host, label) {
   try {
+    const isArchive =
+      host === "coomer.st" ||
+      host.endsWith(".coomer.st") ||
+      host === "kemono.cr" ||
+      host.endsWith(".kemono.cr");
     const headers = {
+      Accept: isArchive ? "text/css" : "application/json",
       ...headersForHost(host),
-      Accept: "application/json",
     };
     if (req.headers.authorization) {
       headers["Authorization"] = req.headers.authorization;
@@ -124,6 +165,14 @@ function requestIpv4Stream(targetUrl, method, headers, redirectsLeft = 3) {
 const API_ROUTES = [
   { prefix: "/redgifs/", origin: "https://api.redgifs.com", host: "api.redgifs.com", label: "RedGifs" },
   { prefix: "/rule34/", origin: "https://api.rule34.xxx", host: "api.rule34.xxx", label: "Rule34" },
+  { prefix: "/realbooru/", origin: "https://realbooru.com", host: "realbooru.com", label: "Realbooru" },
+  { prefix: "/xbooru/", origin: "https://xbooru.com", host: "xbooru.com", label: "XBooru" },
+  { prefix: "/gelbooru/", origin: "https://gelbooru.com", host: "gelbooru.com", label: "Gelbooru" },
+  { prefix: "/coomer/", origin: "https://coomer.st", host: "coomer.st", label: "Coomer" },
+  { prefix: "/kemono/", origin: "https://kemono.cr", host: "kemono.cr", label: "Kemono" },
+  { prefix: "/pornhub/", origin: "https://www.pornhub.com", host: "www.pornhub.com", label: "Pornhub" },
+  { prefix: "/redtube/", origin: "https://api.redtube.com", host: "api.redtube.com", label: "Redtube" },
+  { prefix: "/chaturbate/", origin: "https://chaturbate.com", host: "chaturbate.com", label: "Chaturbate" },
   { prefix: "/e621/", origin: "https://e621.net", host: "e621.net", label: "e621" },
   { prefix: "/danbooru/", origin: "https://danbooru.donmai.us", host: "danbooru.donmai.us", label: "Danbooru" },
   { prefix: "/yandere/", origin: "https://yande.re", host: "yande.re", label: "Yande.re" },
@@ -228,6 +277,6 @@ export default async function handler(req, res) {
   return res
     .status(200)
     .send(
-      "Media Proxy is working!\nRoutes: /api/, /redgifs/, /rule34/, /e621/, /danbooru/, /yandere/, /waifupics/, /stream?url=..."
+      "Media Proxy is working!\nRoutes: /api/, /redgifs/, /rule34/, /realbooru/, /xbooru/, /gelbooru/, /coomer/, /kemono/, /pornhub/, /redtube/, /chaturbate/, /e621/, /danbooru/, /yandere/, /waifupics/, /stream?url=..."
     );
 }
