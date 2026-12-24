@@ -104,7 +104,7 @@ async function forwardApi(req, res, targetUrl, host, label) {
       host === "kemono.cr" ||
       host.endsWith(".kemono.cr");
     const headers = {
-      Accept: isArchive ? "text/css" : "application/json",
+      Accept: isArchive ? "text/css" : "*/*",
       ...headersForHost(host),
     };
     if (req.headers.authorization) {
@@ -167,12 +167,9 @@ const API_ROUTES = [
   { prefix: "/rule34/", origin: "https://api.rule34.xxx", host: "api.rule34.xxx", label: "Rule34" },
   { prefix: "/realbooru/", origin: "https://realbooru.com", host: "realbooru.com", label: "Realbooru" },
   { prefix: "/xbooru/", origin: "https://xbooru.com", host: "xbooru.com", label: "XBooru" },
-  { prefix: "/gelbooru/", origin: "https://gelbooru.com", host: "gelbooru.com", label: "Gelbooru" },
   { prefix: "/coomer/", origin: "https://coomer.st", host: "coomer.st", label: "Coomer" },
   { prefix: "/kemono/", origin: "https://kemono.cr", host: "kemono.cr", label: "Kemono" },
   { prefix: "/pornhub/", origin: "https://www.pornhub.com", host: "www.pornhub.com", label: "Pornhub" },
-  { prefix: "/redtube/", origin: "https://api.redtube.com", host: "api.redtube.com", label: "Redtube" },
-  { prefix: "/chaturbate/", origin: "https://chaturbate.com", host: "chaturbate.com", label: "Chaturbate" },
   { prefix: "/e621/", origin: "https://e621.net", host: "e621.net", label: "e621" },
   { prefix: "/danbooru/", origin: "https://danbooru.donmai.us", host: "danbooru.donmai.us", label: "Danbooru" },
   { prefix: "/yandere/", origin: "https://yande.re", host: "yande.re", label: "Yande.re" },
@@ -242,7 +239,21 @@ export default async function handler(req, res) {
         headers
       );
 
-      res.status(upstreamRes.statusCode || 200);
+      const upstreamStatus = upstreamRes.statusCode || 200;
+      const upstreamCt = (upstreamRes.headers["content-type"] || "").toLowerCase();
+      if (
+        upstreamStatus >= 400 ||
+        upstreamCt.startsWith("text/") ||
+        upstreamCt.includes("json")
+      ) {
+        upstreamRes.resume();
+        upstreamReq.destroy();
+        return res
+          .status(upstreamStatus >= 400 ? upstreamStatus : 502)
+          .send("Upstream did not return media");
+      }
+
+      res.status(upstreamStatus);
       res.setHeader(
         "Content-Type",
         upstreamRes.headers["content-type"] || "video/mp4"
@@ -277,6 +288,6 @@ export default async function handler(req, res) {
   return res
     .status(200)
     .send(
-      "Media Proxy is working!\nRoutes: /api/, /redgifs/, /rule34/, /realbooru/, /xbooru/, /gelbooru/, /coomer/, /kemono/, /pornhub/, /redtube/, /chaturbate/, /e621/, /danbooru/, /yandere/, /waifupics/, /stream?url=..."
+      "Media Proxy is working!\nRoutes: /api/, /redgifs/, /rule34/, /realbooru/, /xbooru/, /coomer/, /kemono/, /pornhub/, /e621/, /danbooru/, /yandere/, /waifupics/, /stream?url=..."
     );
 }
