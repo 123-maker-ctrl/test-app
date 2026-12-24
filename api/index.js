@@ -7,6 +7,7 @@ const APP_UA = "SpicyPersonalFlutterApp/1.0 (personal_app)";
 const ALLOWED_DOMAINS = [
   "eporner.com",
   "redgifs.com",
+  "rule34.xxx",
   "e621.net",
   "donmai.us",
   "yande.re",
@@ -29,6 +30,9 @@ function getAllowedHost(rawUrl) {
 
 function headersForHost(host) {
   if (!host) return { "User-Agent": BROWSER_UA };
+  if (host === "rule34.xxx" || host.endsWith(".rule34.xxx")) {
+    return { "User-Agent": APP_UA, Referer: "https://rule34.xxx/" };
+  }
   if (host === "e621.net" || host.endsWith(".e621.net")) {
     return { "User-Agent": APP_UA, Referer: "https://e621.net/" };
   }
@@ -119,6 +123,7 @@ function requestIpv4Stream(targetUrl, method, headers, redirectsLeft = 3) {
 
 const API_ROUTES = [
   { prefix: "/redgifs/", origin: "https://api.redgifs.com", host: "api.redgifs.com", label: "RedGifs" },
+  { prefix: "/rule34/", origin: "https://api.rule34.xxx", host: "api.rule34.xxx", label: "Rule34" },
   { prefix: "/e621/", origin: "https://e621.net", host: "e621.net", label: "e621" },
   { prefix: "/danbooru/", origin: "https://danbooru.donmai.us", host: "danbooru.donmai.us", label: "Danbooru" },
   { prefix: "/yandere/", origin: "https://yande.re", host: "yande.re", label: "Yande.re" },
@@ -223,6 +228,6 @@ export default async function handler(req, res) {
   return res
     .status(200)
     .send(
-      "Media Proxy is working!\nRoutes: /api/, /redgifs/, /e621/, /danbooru/, /yandere/, /waifupics/, /stream?url=..."
+      "Media Proxy is working!\nRoutes: /api/, /redgifs/, /rule34/, /e621/, /danbooru/, /yandere/, /waifupics/, /stream?url=..."
     );
 }
